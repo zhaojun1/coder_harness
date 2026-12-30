@@ -1,0 +1,1 @@
+{"id": "008-refactor-dup", "category": "refactor", "difficulty": "medium", "prompt": "text.py 的 normalize 和 slug 都做了 strip().lower()。请抽出一个内部函数完成这两步并复用，保持两个公开函数行为不变。", "repo": "local snapshot in repo/", "verify": "bash verify.sh", "timeout_s": 600}

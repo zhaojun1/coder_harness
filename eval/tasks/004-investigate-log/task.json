@@ -1,0 +1,1 @@
+{"id": "004-investigate-log", "category": "investigate", "difficulty": "medium", "prompt": "app.log 里有连接失败。请定位出错的主机名，写入 answer.txt（只写主机名本身）。", "repo": "local snapshot in repo/", "verify": "bash verify.sh", "timeout_s": 600}

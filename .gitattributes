@@ -1,0 +1,3 @@
+# 真实环境在 Linux，两端统一按 LF 归一化，
+# 否则服务器侧 git 会把 CRLF 工作区文件看成"已修改"。
+* text=auto eol=lf

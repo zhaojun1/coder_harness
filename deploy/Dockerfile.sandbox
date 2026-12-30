@@ -1,0 +1,34 @@
+# 沙箱运行时镜像（F-08）。
+# 基础镜像 debian:stable-slim（D5）；预装常用开发工具链，运行期不需要 apt（容器内非 root、禁外联）。
+# 不注入任何密钥 / 私有 CA；构建上下文是仓库根目录。
+
+FROM debian:stable-slim
+
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends \
+        ca-certificates \
+        curl \
+        git \
+        procps \
+        python3 \
+        ripgrep \
+        build-essential \
+        cmake \
+        ninja-build \
+        python3-pip \
+        python3-venv \
+        python3-dev \
+        nodejs \
+        npm \
+        jq \
+        unzip \
+        zip \
+        pkg-config \
+    && rm -rf /var/lib/apt/lists/*
+
+# 容器内非 root（UID 1000），与宿主文件属主兼容
+RUN useradd --create-home --uid 1000 wca
+
+USER 1000:1000
+WORKDIR /workspace
+CMD ["sleep", "infinity"]

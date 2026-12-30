@@ -1,0 +1,5 @@
+INFO start
+DEBUG connect db
+ERROR connection refused: host=bad-host port=9999
+INFO retry
+ERROR connection refused: host=bad-host port=9999

@@ -1,0 +1,1 @@
+{"id": "007-fix-empty", "category": "bugfix", "difficulty": "easy", "prompt": "stats.py 的 average 传入空列表会 ZeroDivisionError。请让空列表返回 0，其余行为不变。", "repo": "local snapshot in repo/", "verify": "bash verify.sh", "timeout_s": 600}

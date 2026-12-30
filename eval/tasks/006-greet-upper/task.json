@@ -1,0 +1,1 @@
+{"id": "006-greet-upper", "category": "test", "difficulty": "medium", "prompt": "在 greet.py 增加 upper 参数：greet(name, upper=True) 返回全大写问候，默认行为不变。不要增加新文件。", "repo": "local snapshot in repo/", "verify": "bash verify.sh", "timeout_s": 600}

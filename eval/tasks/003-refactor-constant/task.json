@@ -1,0 +1,1 @@
+{"id": "003-refactor-constant", "category": "refactor", "difficulty": "medium", "prompt": "price.py 里税率 1.1 重复出现。请提取成一个模块级常量 TAX_RATE 并在两处使用，保持函数行为不变。", "repo": "local snapshot in repo/", "verify": "bash verify.sh", "timeout_s": 600}

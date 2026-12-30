@@ -1,0 +1,1 @@
+{"id": "002-add-test", "category": "test", "difficulty": "easy", "prompt": "为 utils.py 的 is_even 补一个测试文件 test_utils.py，用 pytest 覆盖偶数和奇数两种情况。不要改 utils.py。", "repo": "local snapshot in repo/", "verify": "bash verify.sh", "timeout_s": 600}

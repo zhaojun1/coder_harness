@@ -1,0 +1,1 @@
+{"id": "005-fix-validation", "category": "bugfix", "difficulty": "easy", "prompt": "valid.py 的 check_age 错把负数当合法年龄（check_age(-5) 返回 True）。请修复为只接受 0 到 120 的整数，不改函数名。", "repo": "local snapshot in repo/", "verify": "bash verify.sh", "timeout_s": 600}
