@@ -115,3 +115,47 @@ async def test_engine_trims_large_and_duplicate_tool_outputs(tmp_path):
     assert "lines omitted" not in full
     # 轮次正常结束
     assert session.events[-1].type == "turn/finished"
+
+
+async def test_persistent_loop_stops_turn_with_failure(tmp_path):
+    workdir = tmp_path / "ws"
+    workdir.mkdir()
+    (workdir / "big.txt").write_text("hello\n", encoding="utf-8")
+
+    def repeat_call(_messages):
+        return ProviderResponse(
+            content="",
+            tool_calls=(ToolCall(id="r1", name="read_file", args={"path": "big.txt"}),),
+            model="fake",
+            finish_reason="tool_use",
+        )
+
+    provider = ScriptedProvider([repeat_call] * 10)
+    store = SessionStore()
+    session = store.create(workdir=str(workdir))
+    config = load_config(
+        environ={
+            "WCA_CONTEXT_LOOP_DETECT_THRESHOLD": "2",
+            "WCA_CONTEXT_LOOP_DETECT_STOP_AFTER": "2",
+        },
+        secret_file=None,
+    )
+    engine = Engine(
+        store=store,
+        registry=build_default_registry(),
+        sandbox=FakeSandbox(FakeWorld()),
+        provider=provider,
+        config=config,
+    )
+    turn_id, _ = engine.begin_turn(session.id, "读文件")
+    await engine.run_turn(session.id, turn_id)
+
+    assert len(provider.calls) == 3
+    failed = [e for e in session.events if e.type == "turn/failed"]
+    assert len(failed) == 1
+    assert failed[0].payload["error_code"] == "LOOP_DETECTED"
+    assert any(
+        e.type == "context/trimmed" and "loop" in e.payload["strategy"]
+        for e in session.events
+    )
+    assert session.active_turn_id is None

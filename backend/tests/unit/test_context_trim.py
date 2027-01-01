@@ -120,6 +120,18 @@ def test_duplicate_read_is_replaced_with_step_reference():
     assert result.messages[1]["content"] == "已读取，未变化（见步骤 1）"
 
 
+def test_duplicate_search_results_are_deduped():
+    messages = [
+        {"role": "tool", "tool_call_id": "c1", "content": "没有匹配"},
+        {"role": "tool", "tool_call_id": "c2", "content": "没有匹配"},
+    ]
+    events = _tool_events(name="grep", args={"pattern": "x"}, ok=True)
+    result = apply_rule_trim(messages, events, **_defaults())
+    assert "dedup" in result.strategies
+    assert result.messages[0]["content"] == "没有匹配"
+    assert result.messages[1]["content"] == "已读取，未变化（见步骤 1）"
+
+
 def test_old_tool_result_becomes_placeholder():
     messages = [
         {"role": "tool", "tool_call_id": "c1", "content": "old result"},
@@ -158,9 +170,9 @@ def test_old_tool_result_becomes_placeholder():
         events,
         **_defaults(current_step=8, keep_recent_steps=5, loop_threshold=0),
     )
-    # 步骤 1 < 8-5=3 → 占位；步骤 8 保留
-    assert result.messages[0]["content"] == "工具 read_file 已执行，结果见步骤 1"
-    assert result.messages[1]["content"] == "工具 read_file 已执行，结果见步骤 1"
+    # 步骤 1 < 8-5=3 → 占位并保留摘录；步骤 8 保留
+    assert result.messages[0]["content"] == "工具 read_file 已执行（步骤 1）；结果摘录：old result"
+    assert result.messages[1]["content"] == "工具 read_file 已执行（步骤 1）；结果摘录：old result too"
     assert result.messages[2]["content"] == "recent"
     assert "placeholder" in result.strategies
 
@@ -242,8 +254,52 @@ def test_repeated_identical_calls_inject_loop_reminder():
     assert result.strategies == ["loop"]
     last = result.messages[-1]
     assert last["role"] == "system"
-    assert "连续 3 次调用同一工具" in last["content"]
+    assert "重复调用同一工具" in last["content"]
+    assert "3 次" in last["content"]
     assert "grep" in last["content"]
+
+
+def test_interleaved_repeated_calls_still_trigger_loop_reminder():
+    calls = [
+        {"id": f"l{i}", "name": "grep", "args": {"pattern": "x" if i % 2 == 0 else "y"}}
+        for i in range(5)
+    ]
+    events = [
+        _event(
+            1,
+            "assistant/message",
+            {"turn_id": "t", "step": 1, "content": "", "tool_calls": calls},
+        )
+    ]
+    for i, call in enumerate(calls):
+        events.append(
+            _event(
+                2 + i,
+                "tool/call_requested",
+                {
+                    "turn_id": "t",
+                    "step": 1,
+                    "tool_call_id": f"l{i}",
+                    "name": "grep",
+                    "args": call["args"],
+                },
+            )
+        )
+    for i in range(5):
+        events.append(
+            _event(10 + i, "tool/call_finished", {"tool_call_id": f"l{i}", "ok": True})
+        )
+    messages = [
+        {"role": "tool", "tool_call_id": f"l{i}", "content": "没有匹配"}
+        for i in range(5)
+    ]
+    result = apply_rule_trim(
+        messages,
+        events,
+        **_defaults(current_step=1, keep_recent_steps=5, loop_threshold=3),
+    )
+    assert "loop" in result.strategies
+    assert "3 次重复调用同一工具" in result.messages[-1]["content"]
 
 
 def test_small_context_is_untouched():
@@ -258,3 +314,4 @@ def test_small_context_is_untouched():
     assert result.messages == messages
     assert result.before_tokens == result.after_tokens
     assert estimate_tokens("abcde") == 1
+    assert estimate_tokens("没有匹配") == 4

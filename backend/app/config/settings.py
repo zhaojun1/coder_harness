@@ -120,6 +120,8 @@ class DedupConfig(_Section):
 
 class LoopDetectConfig(_Section):
     threshold: int = 3
+    # 连续多少步命中循环提醒后强制中止本轮；0 表示只提醒不中止
+    stop_after: int = 3
 
 
 class SummarizeConfig(_Section):

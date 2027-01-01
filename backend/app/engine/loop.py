@@ -290,6 +290,9 @@ class Engine:
         definitions = self._registry.list_definitions()
         tokens = 0
         pending_redacted = 0
+        # 上一次请求的真实 input_tokens；裁剪估算会低估中文/消息封装，用它做下限兜底
+        last_input_tokens = 0
+        loop_streak = 0
 
         # F-40：上一轮已超会话预算时不再发起新的模型请求
         if await self._cost_gate(session, turn_id, 0):
@@ -344,9 +347,14 @@ class Engine:
                 )
                 # F-28：阈值触发摘要；摘要事件落入日志后重建消息与裁剪结果
                 summarize_cfg = self._config.context.summarize
-                if summarize_cfg.window_tokens > 0 and self._context_tokens(
-                    trimmed.messages, definitions
-                ) >= summarize_cfg.threshold_ratio * summarize_cfg.window_tokens:
+                context_tokens = self._context_tokens(trimmed.messages, definitions)
+                if last_input_tokens > context_tokens:
+                    context_tokens = last_input_tokens
+                if (
+                    summarize_cfg.window_tokens > 0
+                    and context_tokens
+                    >= summarize_cfg.threshold_ratio * summarize_cfg.window_tokens
+                ):
                     outcome = await self._summarize_context(
                         session,
                         turn_id,
@@ -388,6 +396,40 @@ class Engine:
                 # F-40：摘要调用的费用也记账本；请求模型前检查会话预算与单轮 token 闸门
                 if await self._cost_gate(session, turn_id, step - 1):
                     return
+                if "loop" in trimmed.strategies:
+                    loop_streak += 1
+                    stop_after = self._config.context.loop_detect.stop_after
+                    if stop_after > 0 and loop_streak >= stop_after:
+                        await self._finish_checkpoint(session, turn_id)
+                        self._emit_budget(session, turn_id)
+                        message = (
+                            f"连续 {loop_streak} 步检测到重复工具调用且参数相同，本轮中止；"
+                            "请调整思路或补充信息后重试"
+                        )
+                        self._emit(
+                            session,
+                            "error/raised",
+                            {
+                                "code": "LOOP_DETECTED",
+                                "message": message,
+                                "where": "engine",
+                                "recoverable": True,
+                                "turn_id": turn_id,
+                            },
+                        )
+                        self._emit(
+                            session,
+                            "turn/failed",
+                            {
+                                "turn_id": turn_id,
+                                "error_code": "LOOP_DETECTED",
+                                "message": message,
+                                "recoverable": True,
+                            },
+                        )
+                        return
+                else:
+                    loop_streak = 0
                 if tokens > max_tokens:
                     await self._stop_for_budget(
                         session,
@@ -483,6 +525,8 @@ class Engine:
                     },
                 )
                 tokens += response.usage.input_tokens + response.usage.output_tokens
+                if response.usage.input_tokens > 0:
+                    last_input_tokens = response.usage.input_tokens
                 # F-40：本次响应记账后若越过会话预算，不再执行本轮后续工具调用
                 if await self._cost_gate(session, turn_id, step):
                     return

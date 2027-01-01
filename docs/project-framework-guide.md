@@ -178,7 +178,7 @@ sequenceDiagram
 
 **做什么**：`backend/app/engine/loop.py` 的 `Engine` 管一轮对话的完整生命周期：`begin_turn()` 同步落 `user/message` 与 `turn/started`（155 行）；`run_turn()` 启动后台任务；`_run_steps()` 跑"组提示词 → 请求模型 → 过安全网关 → 分发工具 → 处理工具结果"的循环（284 行）；`interrupt()` 取消进行中的轮次（178 行）；此外还负责审批挂起与唤醒（`_approval_gate`，1428 行）、预算闸门（`_cost_gate`，1640 行）、摘要与压缩触发、span 树与事件发射（`_emit`，1865 行）。
 
-**为什么这么设计**：Agent 的本质是"模型提意图、程序控流程"的循环，所以把循环、停止条件、异常和重试策略收在一个模块里。模型只负责"下一步做什么"，**决定权与执行权都在 `engine`**。工具错误被约定为 `ToolOutput(ok=False, text=原因)` 返回给模型，而不是抛异常炸掉整轮（ADR-03），于是模型能读到"权限不足/参数不对"并自己改方案。模型输出被 `max_tokens` 截断或返回空响应时，引擎落 `turn/failed`（`PROVIDER_OUTPUT_TRUNCATED` / `PROVIDER_EMPTY_RESPONSE`），不把"没说完"当成正常结束。
+**为什么这么设计**：Agent 的本质是"模型提意图、程序控流程"的循环，所以把循环、停止条件、异常和重试策略收在一个模块里。模型只负责"下一步做什么"，**决定权与执行权都在 `engine`**。工具错误被约定为 `ToolOutput(ok=False, text=原因)` 返回给模型，而不是抛异常炸掉整轮（ADR-03），于是模型能读到"权限不足/参数不对"并自己改方案。模型输出被 `max_tokens` 截断或返回空响应时，引擎落 `turn/failed`（`PROVIDER_OUTPUT_TRUNCATED` / `PROVIDER_EMPTY_RESPONSE`），不把"没说完"当成正常结束；连续 `loop_detect.stop_after` 步命中重复调用提醒时，引擎主动中止并落 `turn/failed(LOOP_DETECTED)`，避免无限重复搜索。
 
 **好处**：所有终止条件（无工具调用、步数上限、token/费用上限、用户中断、不可恢复错误）在一个地方收口；事件在哪里发射一目了然；中断和审批这类"中途暂停"有统一的状态管理。
 
@@ -191,9 +191,9 @@ sequenceDiagram
 
 ### 3.4 `context`：管好模型每次能看到的内容
 
-**做什么**：`prompt.py` 组装系统提示词，分成跨步骤不变的稳定前缀 `build_stable_prefix()`（102 行）和随状态变化的动态后缀 `build_dynamic_suffix()`（117 行）；`messages.py` 的 `build_messages()` 从事件历史重建发给模型的消息（33 行）；`trim.py` 的 `apply_rule_trim()` 做单条截断、重复读取去重、旧结果占位、失败收敛与死循环提醒（92 行）；`summarize.py` 生成固定六段摘要并做自洽自检；`skills.py` 从目录加载技能，只把索引放进前缀，正文由 `read_skill` 按需取。
+**做什么**：`prompt.py` 组装系统提示词，分成跨步骤不变的稳定前缀 `build_stable_prefix()`（102 行）和随状态变化的动态后缀 `build_dynamic_suffix()`（117 行）；`messages.py` 的 `build_messages()` 从事件历史重建发给模型的消息（33 行）；`trim.py` 的 `apply_rule_trim()` 做单条截断、重复只读查询去重（`read_file`/`grep`/`glob`，同参数同结果回指首次步骤）、旧结果占位（保留截断摘录，避免模型完全看不到旧结论）、失败收敛与死循环提醒（同一工具+参数在最近窗口内重复达到阈值即提醒，不要求相邻，92 行）；`summarize.py` 生成固定六段摘要并做自洽自检；`skills.py` 从目录加载技能，只把索引放进前缀，正文由 `read_skill` 按需取。
 
-**为什么这么设计**：模型的上下文窗口有限、而且每轮把全部历史重发一遍既贵又慢，更糟的是工具输出动辄几万字节。所以按"先便宜规则、后昂贵模型"的顺序分层处理：先规则裁剪（零成本、可预测），再在超过阈值时调用模型摘要，并且摘要结果落成 `context/summarized` 事件，刷新或重启后按最后一条有效摘要重建上下文（ADR-11）。稳定前缀则为了命中模型服务的 prompt cache。
+**为什么这么设计**：模型的上下文窗口有限、而且每轮把全部历史重发一遍既贵又慢，更糟的是工具输出动辄几万字节。所以按"先便宜规则、后昂贵模型"的顺序分层处理：先规则裁剪（零成本、可预测），再在超过阈值时调用模型摘要（阈值取裁剪估算与上一次请求真实 `input_tokens` 的较大值，避免估算偏低导致迟迟不触发），并且摘要结果落成 `context/summarized` 事件，刷新或重启后按最后一条有效摘要重建上下文（ADR-11）。稳定前缀则为了命中模型服务的 prompt cache。
 
 **好处**：上下文不会无限膨胀；缓存命中可观测（`assistant/message.usage.cached_tokens`）；即使摘要失败，两次自检不过就保留原上下文并落 `error/raised(SUMMARY_FAILED)`，不会把错误摘要当成事实继续跑。
 

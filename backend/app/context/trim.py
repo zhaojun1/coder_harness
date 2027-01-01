@@ -14,7 +14,7 @@ from typing import Any
 
 from app.store.base import Event
 
-DEDUP_TOOLS = frozenset({"read_file"})
+DEDUP_TOOLS = frozenset({"read_file", "grep", "glob"})
 
 
 @dataclass
@@ -30,7 +30,10 @@ class TrimResult:
 def estimate_tokens(text: str) -> int:
     if not text:
         return 0
-    return max(1, len(text) // 4)
+    # 中文等非 ASCII 字符在常见 tokenizer 里通常接近 1 字 1 token，按 len/4 会明显低估
+    non_ascii = sum(1 for char in text if ord(char) > 127)
+    ascii_chars = len(text) - non_ascii
+    return max(1, non_ascii + ascii_chars // 4)
 
 
 def estimate_messages_tokens(messages: Sequence[dict[str, Any]]) -> int:
@@ -157,7 +160,11 @@ def apply_rule_trim(
             if step <= 0 or step >= cutoff:
                 continue
             name = str(info.get("name") or "工具")
-            message["content"] = f"工具 {name} 已执行，结果见步骤 {step}"
+            excerpt = " ".join(str(message.get("content") or "").split())
+            if len(excerpt) > 160:
+                excerpt = excerpt[:160] + "…"
+            suffix = f"；结果摘录：{excerpt}" if excerpt else ""
+            message["content"] = f"工具 {name} 已执行（步骤 {step}）{suffix}"
             result.dropped_items += 1
             if "placeholder" not in result.strategies:
                 result.strategies.append("placeholder")
@@ -196,33 +203,39 @@ def apply_rule_trim(
         if "collapse_failures" not in result.strategies:
             result.strategies.append("collapse_failures")
 
-    # 5. 死循环抑制：同一工具 + 同一参数连续调用 ≥ threshold → 追加提醒
+    # 5. 死循环抑制：同一工具 + 同一参数在最近窗口内重复 ≥ threshold → 追加提醒
+    # 不能只看连续尾部：模型可能在两个文件/两种参数之间来回切换，连续尾部永远凑不够
     if loop_threshold > 0:
-        trailing: list[tuple[str, str]] = []
-        for index in reversed(tool_indices):
+        signatures: list[tuple[str, str]] = []
+        for index in tool_indices:
             info = meta.get(
                 str(result.messages[index].get("tool_call_id") or ""), {}
             )
-            signature = (
-                str(info.get("name") or ""),
-                json.dumps(info.get("args", {}), ensure_ascii=False, sort_keys=True),
+            signatures.append(
+                (
+                    str(info.get("name") or ""),
+                    json.dumps(info.get("args", {}), ensure_ascii=False, sort_keys=True),
+                )
             )
-            if trailing and trailing[-1] != signature:
-                break
-            trailing.append(signature)
-        if len(trailing) >= loop_threshold:
-            name = trailing[0][0] or "工具"
-            result.messages.append(
-                {
-                    "role": "system",
-                    "content": (
-                        f"提醒：你已连续 {len(trailing)} 次调用同一工具且参数相同（{name}），"
-                        "请先确认前提或换一种做法"
-                    ),
-                }
-            )
-            result.strategies.append("loop")
-            result.dropped_items += 1
+        window = max(loop_threshold * 2, 2)
+        counts: dict[tuple[str, str], int] = {}
+        for signature in signatures[-window:]:
+            counts[signature] = counts.get(signature, 0) + 1
+        if counts:
+            signature, count = max(counts.items(), key=lambda item: item[1])
+            if count >= loop_threshold:
+                name = signature[0] or "工具"
+                result.messages.append(
+                    {
+                        "role": "system",
+                        "content": (
+                            f"提醒：你最近 {count} 次重复调用同一工具且参数相同（{name}），"
+                            "请先确认前提或换一种做法"
+                        ),
+                    }
+                )
+                result.strategies.append("loop")
+                result.dropped_items += 1
 
     result.after_tokens = _estimate_messages(result.messages)
     result.changed = bool(result.strategies)

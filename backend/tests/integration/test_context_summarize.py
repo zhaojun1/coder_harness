@@ -171,3 +171,44 @@ async def test_summary_failing_self_check_retries_once_then_keeps_original(tmp_p
     assert not any("此前上下文摘要" in str(m.get("content")) for m in main_messages)
     assert any(message.get("role") == "tool" for message in main_messages)
     assert any(e.type == "turn/finished" and e.payload["stop_reason"] == "end_turn" for e in session.events)
+
+
+async def test_real_usage_above_threshold_triggers_summary(tmp_path):
+    workdir = _setup(tmp_path)
+    provider = ScriptedProvider(
+        [
+            ProviderResponse(
+                content="",
+                tool_calls=(ToolCall(id="c1", name="read_file", args={"path": "a.txt"}),),
+                model="fake",
+                finish_reason="tool_use",
+                usage=Usage(input_tokens=30000, output_tokens=10),
+            ),
+            ProviderResponse(content=SUMMARY, model="fake"),
+            ProviderResponse(content="完成", model="fake"),
+        ]
+    )
+    store = SessionStore()
+    session = store.create(workdir=str(workdir))
+    engine = Engine(
+        store=store,
+        registry=build_default_registry(),
+        sandbox=FakeSandbox(FakeWorld()),
+        provider=provider,
+        config=_make_config(
+            tmp_path,
+            WCA_CONTEXT_SUMMARIZE_WINDOW_TOKENS="32768",
+            WCA_CONTEXT_SUMMARIZE_THRESHOLD_RATIO="0.75",
+            WCA_CONTEXT_SUMMARIZE_KEEP_RECENT_STEPS="0",
+        ),
+    )
+    turn_id, _ = engine.begin_turn(session.id, "读取 a.txt 并总结")
+    await engine.run_turn(session.id, turn_id)
+
+    # 估算值远低于阈值，但上一次请求真实 input_tokens 已越过阈值，仍应触发摘要
+    assert len(provider.calls) == 3
+    assert provider.calls[1]["tools"] == []
+    summarized = [e for e in session.events if e.type == "context/summarized"]
+    assert len(summarized) == 1
+    assert summarized[0].payload["trigger"] == "threshold"
+    assert summarized[0].payload["self_check_passed"] is True
