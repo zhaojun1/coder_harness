@@ -31,7 +31,12 @@ class ScriptedProvider:
         timeout_s: int,
     ) -> ProviderResponse:
         self.calls.append(
-            {"messages": list(messages), "tools": list(tools), "model": model}
+            {
+                "messages": list(messages),
+                "tools": list(tools),
+                "model": model,
+                "max_tokens": max_tokens,
+            }
         )
         if not self._script:
             return ProviderResponse(content="（假 provider：脚本已用完）", model="fake")

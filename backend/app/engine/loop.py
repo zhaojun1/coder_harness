@@ -404,7 +404,10 @@ class Engine:
                     step,
                     messages=trimmed.messages,
                     definitions=definitions,
-                    max_tokens=max_tokens,
+                    max_tokens=min(
+                        self._config.provider.max_output_tokens,
+                        max(1, max_tokens - tokens),
+                    ),
                 )
                 redacted_count = request_redacted + pending_redacted
                 pending_redacted = 0
@@ -484,7 +487,20 @@ class Engine:
                 if await self._cost_gate(session, turn_id, step):
                     return
 
+                # 输出被截断或空响应不是正常收尾，否则会把"没说完"伪装成已完成
+                if response.finish_reason == "max_tokens":
+                    raise ProviderError(
+                        "PROVIDER_OUTPUT_TRUNCATED",
+                        "模型输出达到上限（max_tokens），本轮未完成；请检查上下文长度或提高输出上限后重试",
+                        recoverable=True,
+                    )
                 if not response.tool_calls:
+                    if not response.content.strip():
+                        raise ProviderError(
+                            "PROVIDER_EMPTY_RESPONSE",
+                            "模型返回空响应且没有工具调用，本轮未完成",
+                            recoverable=True,
+                        )
                     await self._finish_checkpoint(session, turn_id)
                     self._emit_budget(session, turn_id)
                     self._emit(

@@ -364,3 +364,52 @@ async def test_streaming_emits_text_delta_before_assistant_message(workspace):
     assert {event.payload["step"] for event in deltas} == {1}
     finished = [e for e in session.events if e.type == "assistant/message"][-1]
     assert finished.payload["content"] == "".join(parts)
+
+
+async def test_max_tokens_response_fails_instead_of_ending_normally(workspace):
+    store, session, engine = _engine(
+        workspace,
+        ScriptedProvider(
+            [
+                ProviderResponse(
+                    content="",
+                    model="fake",
+                    finish_reason="max_tokens",
+                    usage=Usage(input_tokens=32749, output_tokens=17),
+                )
+            ]
+        ),
+    )
+    await _run(engine, session)
+
+    failed = [e for e in session.events if e.type == "turn/failed"]
+    assert len(failed) == 1
+    assert failed[0].payload["error_code"] == "PROVIDER_OUTPUT_TRUNCATED"
+    assert failed[0].payload["recoverable"] is True
+    assert not any(e.type == "turn/finished" for e in session.events)
+    assert session.active_turn_id is None
+
+
+async def test_empty_response_fails_instead_of_ending_normally(workspace):
+    store, session, engine = _engine(
+        workspace,
+        ScriptedProvider(
+            [ProviderResponse(content="", model="fake", finish_reason="end_turn")]
+        ),
+    )
+    await _run(engine, session)
+
+    failed = [e for e in session.events if e.type == "turn/failed"]
+    assert len(failed) == 1
+    assert failed[0].payload["error_code"] == "PROVIDER_EMPTY_RESPONSE"
+    assert not any(e.type == "turn/finished" for e in session.events)
+
+
+async def test_model_request_uses_output_cap_not_turn_budget(workspace):
+    provider = ScriptedProvider([ProviderResponse(content="ok", model="fake")])
+    store, session, engine = _engine(
+        workspace, provider, environ={"WCA_PROVIDER_MAX_OUTPUT_TOKENS": "1024"}
+    )
+    await _run(engine, session)
+
+    assert provider.calls[0]["max_tokens"] == 1024

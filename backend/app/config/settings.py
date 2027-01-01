@@ -93,6 +93,8 @@ class ProviderConfig(_Section):
     timeout_s: int = 120
     max_retries: int = 3
     temperature: float = 0.0
+    # 单次模型响应允许生成的最大 token 数；与整轮累计预算 max_tokens_per_turn 分开
+    max_output_tokens: int = 4096
     # F-37：每 1M token 的美元单价；默认 0 表示不计价（只统计 token）
     price_input_usd_per_1m: float = 0.0
     price_output_usd_per_1m: float = 0.0

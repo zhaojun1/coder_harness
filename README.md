@@ -132,6 +132,7 @@ pnpm --dir frontend install --frozen-lockfile
 - 本地开发：`config.toml` 已被 `.gitignore` 排除，需自己建（TOML 层级结构见 `backend/app/config/settings.py` 的 `AppConfig`，例如 `[provider]` 下写 `base_url`、`model`）；或按 `.env.example` 的清单 `export WCA_*`。完整可选项以 `settings.py` 为准。
 - 密钥（`WCA_PROVIDER_API_KEY`、`WCA_AUTH_TOKEN`）**只能**走环境变量或密钥文件 `/run/secrets/provider_api_key`，写进 `config.toml` 或命令行会拒绝启动。
 - 工作区根目录由 `[workspace] allowed_roots` 指定（如 `["/workspace"]`）。建会话时填服务器上的 Linux 路径，如 `/workspace/coder_harness`；不能直接填 `Z:\` 这类盘符路径，否则报 `PATH_NOT_ALLOWED`。
+- 输出与预算：`provider.max_output_tokens`（默认 4096）是单次模型响应的输出上限，也是发给模型的 `max_tokens`；`engine.max_tokens_per_turn` 是整轮累计 token 闸门，两者不要混用。
 
 ## 跑起来
 

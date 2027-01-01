@@ -30,6 +30,7 @@ def test_defaults_match_documented_values():
     assert cfg.log.level == "INFO"
     assert cfg.engine.max_steps_per_turn == 50
     assert cfg.provider.timeout_s == 120
+    assert cfg.provider.max_output_tokens == 4096
     assert cfg.context.trim.head_lines == 200
     assert cfg.sandbox.network == "none"
     assert cfg.safety.redact.enabled is True
